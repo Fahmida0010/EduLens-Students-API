@@ -1,3 +1,4 @@
 .env
 .emv.local
-.node_modules
+node_modules/
+dist/
