@@ -128,10 +128,16 @@ export async function applyStudentNoteUpdate(
     )
   `;
 
-  return getStudentProfile(studentId);
+  const updated = await getStudentProfile(studentId);
+  if (!updated) {
+    throw new Error(`Failed to load updated profile for student ${studentId}`);
+  }
+  return updated;
 }
 
-export async function getStudentProfile(studentId: string): Promise<StudentProfileResponse null |> {
+export async function getStudentProfile(
+  studentId: string
+): Promise<StudentProfileResponse | null> {
   const sql = getSql();
 
   const rows = await sql`
