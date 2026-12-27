@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { extractProfileDelta } from "../src/services/extractor.service.js";
-import { mergeField } from "../src/services/profile.service.js";
-import { noteUpdateSchema } from "../src/schemas/student.schema.js";
+import { noteUpdateSchema } from "../schemas/student.schema";
+import { mergeField } from "../services/profile.service";
+import { extractProfileDelta } from "../services/extractor.service";
 
 describe("EduLens assessment checks", () => {
   it("merges new skills without duplicates and removes dropped items", () => {

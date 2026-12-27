@@ -1,6 +1,5 @@
-// server.ts (রুট ফোল্ডারে)
-import app from './app';
-import { checkDatabaseConnection } from './db';
+import app from "./app";
+import { checkDatabaseConnection } from "./db/db";
 
 const PORT = process.env.PORT || 3000;
 

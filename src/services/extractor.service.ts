@@ -1,14 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
-import { extractedDeltaSchema } from "../schemas/student.schema.js";
-import type { ExtractedProfileDelta } from "../types/student.types.js";
-
-const EMPTY_DELTA: ExtractedProfileDelta = {
-  skills: [],
-  interests: [],
-  experiences: [],
-  goals: [],
-  droppedItems: [],
-};
+import { ExtractedProfileDelta } from "../types/student.types";
+import { extractedDeltaSchema } from "../schemas/student.schema";
 
 function stripCodeFences(raw: string): string {
   return raw
@@ -29,6 +21,37 @@ export function parseAndValidateExtraction(rawText: string): ExtractedProfileDel
   return validated.data;
 }
 
+const SKILL_KEYWORDS = [
+  "typescript",
+  "javascript",
+  "node.js",
+  "nodejs",
+  "express",
+  "next.js",
+  "react",
+  "postgresql",
+  "mongodb",
+  "prisma",
+  "python",
+  "sql",
+  "docker",
+  "redis",
+];
+
+function dedupeClean(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = item.replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
 export function ruleBasedFallback(note: string): ExtractedProfileDelta {
   const lower = note.toLowerCase();
   const delta: ExtractedProfileDelta = {
@@ -39,24 +62,54 @@ export function ruleBasedFallback(note: string): ExtractedProfileDelta {
     droppedItems: [],
   };
 
-  const skillKeywords = ["typescript", "javascript", "node.js", "react", "next.js", "postgresql", "python", "sql"];
-  for (const kw of skillKeywords) {
-    if (lower.includes(kw)) delta.skills.push(kw);
+  for (const kw of SKILL_KEYWORDS) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`\\b${escaped}\\b`, "i");
+    if (regex.test(lower)) {
+      delta.skills.push(kw === "nodejs" ? "node.js" : kw);
+    }
   }
 
-  if (lower.includes("built ") || lower.includes("bot") || lower.includes("app")) {
-    delta.experiences.push(note.slice(0, 120));
-  }
-  if (lower.includes("internship") || lower.includes("role") || lower.includes("career")) {
-    delta.goals.push(note.slice(0, 120));
+  const clauses = note
+    .split(/\s*(?:,|;|\band\b|\bbut\b|\.\s+)\s*/i)
+    .map((c) => c.replace(/[.]+$/, "").trim())
+    .filter(Boolean);
+
+  for (const clause of clauses) {
+    const dropMatch = clause.match(/^(?:i\s+)?(?:dropped|left|quit|stopped)\s+(.+)$/i);
+    if (dropMatch?.[1]) {
+      delta.droppedItems.push(dropMatch[1].trim());
+      continue;
+    }
+
+    const goalMatch = clause.match(
+      /^(?:(?:and\s+)?now\s+)?(?:i\s+)?(?:want|aim|plan to|hope to|looking for|seeking)\s+(.+)$/i
+    );
+    if (goalMatch?.[1]) {
+      delta.goals.push(goalMatch[1].trim());
+      continue;
+    }
+
+    const expMatch = clause.match(
+      /^(?:i\s+)?(?:built|created|made|developed|shipped|worked on|interned at)\s+(.+)$/i
+    );
+    if (expMatch?.[1]) {
+      delta.experiences.push(clause.trim());
+      continue;
+    }
+
+    if (/\b(interested in|curious about|enjoy|love)\s+/i.test(clause)) {
+      delta.interests.push(clause.trim());
+    }
   }
 
-  const dropMatch = note.match(/dropped\s+([a-z0-9\s-]+)/i);
-  if (dropMatch?.[1]) {
-    delta.droppedItems.push(dropMatch[1].trim());
-  }
-
-  return delta;
+  return {
+    skills: dedupeClean(delta.skills),
+    interests: dedupeClean(delta.interests),
+    experiences: dedupeClean(delta.experiences),
+    goals: dedupeClean(delta.goals),
+    droppedItems: dedupeClean(delta.droppedItems),
+  };
 }
 
 export async function extractProfileDelta(
@@ -66,7 +119,8 @@ export async function extractProfileDelta(
   if (options?.forceRawResponse !== undefined) {
     try {
       return { delta: parseAndValidateExtraction(options.forceRawResponse), source: "gemini" };
-    } catch {
+    } catch (err) {
+      console.warn("Gemini forced response validation failed, using fallback:", err);
       return { delta: ruleBasedFallback(note), source: "fallback" };
     }
   }
@@ -81,19 +135,21 @@ export async function extractProfileDelta(
     const prompt = [
       "Extract structured student profile updates from this short note.",
       "Return ONLY valid JSON with keys: skills, interests, experiences, goals, droppedItems (each an array of short strings).",
+      "Keep experiences concise (e.g. 'built a Discord bot in TypeScript'), not the entire note.",
       "Put items the student quit, left, or no longer wants in droppedItems.",
       `Note: ${note}`,
     ].join("\n");
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash",
       contents: prompt,
       config: { responseMimeType: "application/json" },
     });
 
     const text = response.text ?? "";
     return { delta: parseAndValidateExtraction(text), source: "gemini" };
-  } catch {
+  } catch (err) {
+    console.warn("Gemini extraction failed, falling back to rule-based parser:", err);
     return { delta: ruleBasedFallback(note), source: "fallback" };
   }
 }

@@ -1,12 +1,13 @@
 import { neon } from "@neondatabase/serverless";
-import { extractProfileDelta } from "./extractor.service.js";
 import type {
   ChangeLogEntry,
   ExtractedProfileDelta,
   ProfileField,
   StudentProfile,
   StudentProfileResponse,
-} from "../types/student.types.js";
+} from "../types/student.types.ts";
+import { extractProfileDelta } from "./extractor.service.js";
+
 
 const FIELDS: ProfileField[] = ["skills", "interests", "experiences", "goals"];
 
