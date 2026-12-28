@@ -4,7 +4,7 @@ Backend Engineer Intern Assessment REST API built with Node.js, TypeScript, Expr
 
 ## Live Deployment
 
-- Base URL: `https://edu-lens-students-api-9i2m.vercel.app`
+- Live URL: `https://edu-lens-students-api-9i2m.vercel.app`
 - Local URL: `http://localhost:3000`
 
 ## Project Structure
@@ -196,9 +196,5 @@ GEMINI_API_KEY=""
 
 ```bash
 npm run dev
-
-```
-
-```
 
 ```
