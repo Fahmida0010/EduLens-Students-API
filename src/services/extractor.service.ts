@@ -2,6 +2,9 @@ import { GoogleGenAI } from "@google/genai";
 import { ExtractedProfileDelta } from "../types/student.types";
 import { extractedDeltaSchema } from "../schemas/student.schema";
 
+const GEMINI_PRIMARY_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+
 function stripCodeFences(raw: string): string {
   return raw
     .replace(/^```json\s*/i, "")
@@ -21,29 +24,43 @@ export function parseAndValidateExtraction(rawText: string): ExtractedProfileDel
   return validated.data;
 }
 
-const SKILL_KEYWORDS = [
-  "typescript",
-  "javascript",
-  "node.js",
-  "nodejs",
-  "express",
-  "next.js",
-  "react",
-  "postgresql",
-  "mongodb",
-  "prisma",
-  "python",
-  "sql",
-  "docker",
-  "redis",
+const SKILL_MAP: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\btypescript\b/i, label: "TypeScript" },
+  { pattern: /\bjavascript\b/i, label: "JavaScript" },
+  { pattern: /\b(?:node\.?js|nodejs)\b/i, label: "Node.js" },
+  { pattern: /\bexpress(?:\.js)?\b/i, label: "Express" },
+  { pattern: /\bnext\.?js\b/i, label: "Next.js" },
+  { pattern: /\breact(?:\.js)?\b/i, label: "React" },
+  { pattern: /\bpostgresql|\bpostgres\b/i, label: "PostgreSQL" },
+  { pattern: /\bmongodb\b/i, label: "MongoDB" },
+  { pattern: /\bprisma\b/i, label: "Prisma" },
+  { pattern: /\bpython\b/i, label: "Python" },
+  { pattern: /\bsql\b/i, label: "SQL" },
+  { pattern: /\bdocker\b/i, label: "Docker" },
+  { pattern: /\bredis\b/i, label: "Redis" },
+  { pattern: /\bai\s*(?:development|chatbots?|agents?)\b/i, label: "AI development" },
 ];
 
-function dedupeClean(items: string[]): string[] {
+const INTEREST_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bremote\s+work\b/i, label: "remote work" },
+  { pattern: /\bfull[\s-]?stack(?:\s+development)?\b/i, label: "fullstack development" },
+  { pattern: /\bfrontend(?:\s+development)?\b/i, label: "frontend development" },
+  { pattern: /\bbackend(?:\s+development)?\b/i, label: "backend development" },
+  { pattern: /\bopen[\s-]?source\b/i, label: "open source" },
+  { pattern: /\bui\/?ux\b/i, label: "UI/UX" },
+];
+
+function dedupeClean(items: string[], maxLen = 120): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
+
   for (const item of items) {
-    const clean = item.replace(/\s+/g, " ").trim();
-    if (!clean) continue;
+    const clean = item
+      .replace(/^[\s"'`•-]+|[\s"'`.,;!?-]+$/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!clean || clean.length > maxLen) continue;
     const key = clean.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -52,8 +69,14 @@ function dedupeClean(items: string[]): string[] {
   return out;
 }
 
+function splitIntoClauses(note: string): string[] {
+  return note
+    .split(/(?:,|;|\.\s+|\band\s+(?=(?:i\s+)?(?:want|aim|plan|hope|built|created|made|developed|shipped|worked|dropped|left|quit|stopped)\b)|\b(?:but|however)\b)/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
 export function ruleBasedFallback(note: string): ExtractedProfileDelta {
-  const lower = note.toLowerCase();
   const delta: ExtractedProfileDelta = {
     skills: [],
     interests: [],
@@ -62,23 +85,22 @@ export function ruleBasedFallback(note: string): ExtractedProfileDelta {
     droppedItems: [],
   };
 
-  for (const kw of SKILL_KEYWORDS) {
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`\\b${escaped}\\b`, "i");
-    if (regex.test(lower)) {
-      delta.skills.push(kw === "nodejs" ? "node.js" : kw);
+  for (const { pattern, label } of SKILL_MAP) {
+    if (pattern.test(note)) {
+      delta.skills.push(label);
     }
   }
 
-  const clauses = note
-    .split(/\s*(?:,|;|\band\b|\bbut\b|\.\s+)\s*/i)
-    .map((c) => c.replace(/[.]+$/, "").trim())
-    .filter(Boolean);
+  for (const { pattern, label } of INTEREST_PATTERNS) {
+    if (pattern.test(note)) {
+      delta.interests.push(label);
+    }
+  }
 
-  for (const clause of clauses) {
+  for (const clause of splitIntoClauses(note)) {
     const dropMatch = clause.match(/^(?:i\s+)?(?:dropped|left|quit|stopped)\s+(.+)$/i);
     if (dropMatch?.[1]) {
-      delta.droppedItems.push(dropMatch[1].trim());
+      delta.droppedItems.push(dropMatch[1]);
       continue;
     }
 
@@ -86,30 +108,58 @@ export function ruleBasedFallback(note: string): ExtractedProfileDelta {
       /^(?:(?:and\s+)?now\s+)?(?:i\s+)?(?:want|aim|plan to|hope to|looking for|seeking)\s+(.+)$/i
     );
     if (goalMatch?.[1]) {
-      delta.goals.push(goalMatch[1].trim());
+      delta.goals.push(goalMatch[1]);
       continue;
     }
 
     const expMatch = clause.match(
-      /^(?:i\s+)?(?:built|created|made|developed|shipped|worked on|interned at)\s+(.+)$/i
+      /^(?:i\s+)?((?:built|created|made|developed|shipped|worked on|interned at|contributed to)\s+.+)$/i
     );
     if (expMatch?.[1]) {
-      delta.experiences.push(clause.trim());
+      delta.experiences.push(expMatch[1]);
       continue;
     }
 
-    if (/\b(interested in|curious about|enjoy|love)\s+/i.test(clause)) {
-      delta.interests.push(clause.trim());
+    const interestMatch = clause.match(
+      /^(?:i\s+)?(?:am\s+)?(?:interested in|curious about|enjoy|love)\s+(.+)$/i
+    );
+    if (interestMatch?.[1]) {
+      delta.interests.push(interestMatch[1]);
     }
   }
 
   return {
-    skills: dedupeClean(delta.skills),
-    interests: dedupeClean(delta.interests),
-    experiences: dedupeClean(delta.experiences),
-    goals: dedupeClean(delta.goals),
-    droppedItems: dedupeClean(delta.droppedItems),
+    skills: dedupeClean(delta.skills, 50),
+    interests: dedupeClean(delta.interests, 60),
+    experiences: dedupeClean(delta.experiences, 110),
+    goals: dedupeClean(delta.goals, 100),
+    droppedItems: dedupeClean(delta.droppedItems, 80),
   };
+}
+
+async function callGeminiModel(
+  ai: GoogleGenAI,
+  model: string,
+  prompt: string,
+  timeoutMs = 12000
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        temperature: 0.1,
+        abortSignal: controller.signal,
+      },
+    });
+    return response.text ?? "";
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function extractProfileDelta(
@@ -130,26 +180,22 @@ export async function extractProfileDelta(
     return { delta: ruleBasedFallback(note), source: "fallback" };
   }
 
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const prompt = [
-      "Extract structured student profile updates from this short note.",
-      "Return ONLY valid JSON with keys: skills, interests, experiences, goals, droppedItems (each an array of short strings).",
-      "Keep experiences concise (e.g. 'built a Discord bot in TypeScript'), not the entire note.",
-      "Put items the student quit, left, or no longer wants in droppedItems.",
-      `Note: ${note}`,
-    ].join("\n");
+  const ai = new GoogleGenAI({ apiKey });
+  const prompt = [
+    "Extract structured student profile updates from this short note.",
+    "Return ONLY valid JSON with keys: skills, interests, experiences, goals, droppedItems (each an array of short strings).",
+    "Keep skills concise tech/domain names, experiences as short action phrases, goals as target roles/outcomes, and dropped items in droppedItems.",
+    `Note: ${note}`,
+  ].join("\n");
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: { responseMimeType: "application/json" },
-    });
-
-    const text = response.text ?? "";
-    return { delta: parseAndValidateExtraction(text), source: "gemini" };
-  } catch (err) {
-    console.warn("Gemini extraction failed, falling back to rule-based parser:", err);
-    return { delta: ruleBasedFallback(note), source: "fallback" };
+  for (const model of [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL]) {
+    try {
+      const text = await callGeminiModel(ai, model, prompt);
+      return { delta: parseAndValidateExtraction(text), source: "gemini" };
+    } catch (err) {
+      console.warn(`Gemini extraction failed on ${model}:`, err);
+    }
   }
+
+  return { delta: ruleBasedFallback(note), source: "fallback" };
 }
