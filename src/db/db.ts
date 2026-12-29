@@ -1,4 +1,3 @@
-// src/db.ts
 import { neon } from '@neondatabase/serverless';
 import 'dotenv/config';
 

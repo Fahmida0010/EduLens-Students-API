@@ -16,7 +16,6 @@ src/
   db/
     db.ts
     schema.sql
-    test-db.ts
   routes/
     students.routes.ts
   schemas/
