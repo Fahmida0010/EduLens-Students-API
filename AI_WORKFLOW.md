@@ -1,0 +1,20 @@
+1.Why did you use AI? Which parts of this project did you ask AI to help with (like setup, tests, or brainstorming), and which parts did you decide to design yourself? Why?
+## Answer :I used Gemini to help generate code, set up the folder structure, brainstorm ideas, understand concepts deeply, and fix errors quickly. However, I made the main decisions myself—like choosing to use and connect Neon PostgreSQL for the database. I also decided how the backend profile update logic should work, making sure unique skills and experiences are kept instead of fully replacing old data. Most importantly, I added a fallback system so the API can still update profiles even if the Gemini API key doesn't respond. Using AI helped me move faster, while I stayed in control of the logic and final testing.
+
+
+2.How did you use AI to think through the problem? Share 2–3 real examples (including actual prompts you used) showing how you used AI to plan your database tables or handle tricky cases (like when a student changes their mind about a goal). Also share at least one mistake, bad idea, or over-complicated code from AI that you caught and fixed.
+## Answer:I used AI as a partner to brainstorm solutions, debug errors, and handle edge cases while building the API. For example, when planning the database without over-complicating it, I asked AI:"Can I use Neon PostgreSQL directly with `@neondatabase/serverless` instead of Prisma?" This helped me skip Prisma and keep things simple with two clean tables (`students` and `profile_change_logs`) using raw SQL. Another example was improving speed and fallback reliability: during Postman testing, Gemini returned a `503` error and sometimes took over a minute (`~1m 15s`) to respond, so I asked AI:"How can I fix my fallback parser so goals, experiences, skills, and interests separate cleanly, and how do I reduce Gemini response time?" That led me to improve the rule-based fallback so the API stays fast and never breaks when Gemini is slow or down.
+## For tricky part like When testing updates, I noticed whole notes getting saved in the wrong field. I asked AI: "Should unique updates keep both old and new skills like JavaScript and TypeScript, and how should I handle replacing old goals vs. supporting multiple goals?" This helped me plan clean update logic that keeps history instead of wiping everything.
+
+## One bad idea from AI that I caught and fixed was when it suggested installing `psql` locally.I installed it then realized I was already using Neon, I didn't need `psql` at all. so I unintalled it and installed `@neondatabase/serverless`, and connected to the database directly.
+
+
+
+3.How will you go forward from here? Imagine you join EduLens next week and 50,000 students start sending notes to your API using real AI calls. What 2–3 problems would show up first (slow responses, AI mistakes, cost, two updates at the same time), and how would you improve the system next?
+## Answer:If 50,000 students started using this API next week with real AI calls, three main problems would show up first:
+
+High AI cost and rate limits (429/503 errors): Sending every single note straight to Gemini would get expensive and hit rate limits quickly. To solve this, I would use a queue (like Redis + BullMQ) to process updates in the background, add rate limiting, cache similar results, and use fast rule-based parsing first for simple notes.
+
+Two updates at the same time (race conditions): If a student sends two notes at the exact same moment, one update could overwrite the other and lose skills or goals. I would fix this using PostgreSQL transactions with row locking (SELECT ... FOR UPDATE) or optimistic locking with a version number.
+
+AI mistakes on real-world notes: With 50,000 different writing styles, the AI might put a goal into skills or return messy data. I would add stricter Zod validation, keep full history in profile_change_logs so bad changes can be undone, and log low-quality extractions for review.

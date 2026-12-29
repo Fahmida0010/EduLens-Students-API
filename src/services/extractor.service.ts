@@ -2,7 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { ExtractedProfileDelta } from "../types/student.types";
 import { extractedDeltaSchema } from "../schemas/student.schema";
 
-const GEMINI_PRIMARY_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_PRIMARY_MODEL = "gemini-3.5-flash";
 const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 function stripCodeFences(raw: string): string {
@@ -152,7 +152,7 @@ async function callGeminiModel(
       contents: prompt,
       config: {
         responseMimeType: "application/json",
-        temperature: 0.1,
+        temperature: 0,
         abortSignal: controller.signal,
       },
     });
@@ -182,10 +182,21 @@ export async function extractProfileDelta(
 
   const ai = new GoogleGenAI({ apiKey });
   const prompt = [
-    "Extract structured student profile updates from this short note.",
-    "Return ONLY valid JSON with keys: skills, interests, experiences, goals, droppedItems (each an array of short strings).",
-    "Keep skills concise tech/domain names, experiences as short action phrases, goals as target roles/outcomes, and dropped items in droppedItems.",
-    `Note: ${note}`,
+    "You are a strict information extraction parser.",
+    "Extract ONLY facts that are EXPLICITLY stated in the student note below.",
+    "",
+    "CRITICAL RULES:",
+    "- DO NOT invent, assume, infer, expand, or add ANY skills, interests, experiences, or goals that are not literally mentioned in the note.",
+    "- If a category is not explicitly mentioned in the note, return an empty array [] for it.",
+    "- Keep skills concise tech/domain names explicitly present in the note.",
+    "- Keep experiences as short action phrases explicitly present in the note.",
+    "- Keep goals as target roles/outcomes explicitly present in the note.",
+    "- Put explicitly dropped/left/quit items in droppedItems.",
+    "- Example: If the note is \"frontend developer job\", return:",
+    '  {"skills":[],"interests":[],"experiences":[],"goals":["frontend developer job"],"droppedItems":[]}',
+    "- Return ONLY valid JSON with exact keys: skills, interests, experiences, goals, droppedItems (each an array of strings).",
+    "",
+    `Student note: ${JSON.stringify(note)}`,
   ].join("\n");
 
   for (const model of [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL]) {

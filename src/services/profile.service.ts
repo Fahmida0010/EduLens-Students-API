@@ -8,7 +8,6 @@ import type {
 } from "../types/student.types.ts";
 import { extractProfileDelta } from "./extractor.service.js";
 
-
 const FIELDS: ProfileField[] = ["skills", "interests", "experiences", "goals"];
 
 export function mergeField(
@@ -55,6 +54,62 @@ export async function applyStudentNoteUpdate(
   extractorOverride?: { delta: ExtractedProfileDelta; source: "gemini" | "fallback" }
 ): Promise<StudentProfileResponse> {
   const sql = getSql();
+  const normalizedNote = note.trim().toLowerCase();
+
+  // Check if the exact same note was already processed most recently
+  const lastLogRows = await sql`
+    SELECT id, student_id, note_text, extractor_source, created_at
+    FROM profile_change_logs
+    WHERE student_id = ${studentId}
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+
+  if (
+    !extractorOverride &&
+    lastLogRows[0] &&
+    String(lastLogRows[0].note_text).trim().toLowerCase() === normalizedNote
+  ) {
+    const existingRows = await sql`
+      SELECT id, skills, interests, experiences, goals, updated_at
+      FROM students
+      WHERE id = ${studentId}
+    `;
+
+    if (existingRows[0]) {
+      const profile: StudentProfile = {
+        id: existingRows[0].id as string,
+        skills: (existingRows[0].skills as string[]) ?? [],
+        interests: (existingRows[0].interests as string[]) ?? [],
+        experiences: (existingRows[0].experiences as string[]) ?? [],
+        goals: (existingRows[0].goals as string[]) ?? [],
+        updatedAt: String(existingRows[0].updated_at),
+      };
+
+      const emptyDelta: Record<ProfileField, string[]> = {
+        skills: [],
+        interests: [],
+        experiences: [],
+        goals: [],
+      };
+
+      const duplicateChange: ChangeLogEntry = {
+        id: Number(lastLogRows[0].id),
+        studentId: String(lastLogRows[0].student_id),
+        noteText: String(lastLogRows[0].note_text),
+        added: emptyDelta,
+        removed: emptyDelta,
+        extractorSource: lastLogRows[0].extractor_source === "fallback" ? "fallback" : "gemini",
+        createdAt: String(lastLogRows[0].created_at),
+      };
+
+      return {
+        profile,
+        recentChanges: [duplicateChange],
+      };
+    }
+  }
+
   const extracted = extractorOverride ?? (await extractProfileDelta(note));
 
   const existingRows = await sql`
@@ -100,7 +155,7 @@ export async function applyStudentNoteUpdate(
     removedMap[field] = res.removed;
   }
 
-  await sql`
+  const updatedStudentRows = await sql`
     INSERT INTO students (id, skills, interests, experiences, goals, updated_at)
     VALUES (
       ${studentId},
@@ -116,9 +171,10 @@ export async function applyStudentNoteUpdate(
       experiences = EXCLUDED.experiences,
       goals = EXCLUDED.goals,
       updated_at = NOW()
+    RETURNING id, skills, interests, experiences, goals, updated_at
   `;
 
-  await sql`
+  const insertedLogRows = await sql`
     INSERT INTO profile_change_logs (student_id, note_text, added, removed, extractor_source)
     VALUES (
       ${studentId},
@@ -127,13 +183,45 @@ export async function applyStudentNoteUpdate(
       ${JSON.stringify(removedMap)}::jsonb,
       ${extracted.source}
     )
+    RETURNING id, student_id, note_text, added, removed, extractor_source, created_at
   `;
 
-  const updated = await getStudentProfile(studentId);
-  if (!updated) {
-    throw new Error(`Failed to load updated profile for student ${studentId}`);
-  }
-  return updated;
+  const studentRow = updatedStudentRows[0];
+  const logRow = insertedLogRows[0];
+
+  const profile: StudentProfile = {
+    id: studentRow.id as string,
+    skills: (studentRow.skills as string[]) ?? [],
+    interests: (studentRow.interests as string[]) ?? [],
+    experiences: (studentRow.experiences as string[]) ?? [],
+    goals: (studentRow.goals as string[]) ?? [],
+    updatedAt: String(studentRow.updated_at),
+  };
+
+  const latestChange: ChangeLogEntry = {
+    id: Number(logRow.id),
+    studentId: String(logRow.student_id),
+    noteText: String(logRow.note_text),
+    added: (logRow.added as Record<ProfileField, string[]>) ?? {
+      skills: [],
+      interests: [],
+      experiences: [],
+      goals: [],
+    },
+    removed: (logRow.removed as Record<ProfileField, string[]>) ?? {
+      skills: [],
+      interests: [],
+      experiences: [],
+      goals: [],
+    },
+    extractorSource: logRow.extractor_source === "fallback" ? "fallback" : "gemini",
+    createdAt: String(logRow.created_at),
+  };
+
+  return {
+    profile,
+    recentChanges: [latestChange],
+  };
 }
 
 export async function getStudentProfile(

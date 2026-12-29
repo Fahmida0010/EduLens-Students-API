@@ -11,8 +11,12 @@ export const noteUpdateSchema = z.object({
   note: z
     .string()
     .trim()
-    .min(3, "Note must be at least 3 characters")
-    .max(1500, "Note must be 1500 characters or fewer"),
+    .min(5, "Note must be at least 5 characters")
+    .max(1500, "Note must be 1500 characters or fewer")
+    .refine(
+      (value) => value.split(/\s+/).filter(Boolean).length >= 3,
+      "Note must contain at least 3 words"
+    ),
 });
 
 const stringArraySchema = z

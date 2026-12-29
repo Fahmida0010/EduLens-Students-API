@@ -1,7 +1,19 @@
 import type { Request, Response } from "express";
 import { noteUpdateSchema, studentIdSchema } from "../schemas/student.schema";
 import { applyStudentNoteUpdate, getStudentProfile } from "../services/profile.service";
+import type { ProfileField } from "../types/student.types";
 
+const PROFILE_FIELDS: ProfileField[] = ["skills", "interests", "experiences", "goals"];
+
+function hasProfileChanges(result: Awaited<ReturnType<typeof applyStudentNoteUpdate>>): boolean {
+  const latest = result.recentChanges[0];
+  if (!latest) return false;
+
+  return PROFILE_FIELDS.some(
+    (field) =>
+      (latest.added[field]?.length ?? 0) > 0 || (latest.removed[field]?.length ?? 0) > 0
+  );
+}
 
 export async function postStudentUpdate(req: Request, res: Response): Promise<void> {
   const idCheck = studentIdSchema.safeParse(req.params.id);
@@ -18,8 +30,13 @@ export async function postStudentUpdate(req: Request, res: Response): Promise<vo
 
   try {
     const result = await applyStudentNoteUpdate(idCheck.data, bodyCheck.data.note);
+    const updated = hasProfileChanges(result);
+
     res.status(200).json({
-      message: "Profile updated successfully",
+      message: updated
+        ? "Profile updated successfully"
+        : "No new changes detected; profile is already up to date",
+      updated,
       ...result,
     });
   } catch (err) {
