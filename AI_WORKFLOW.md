@@ -11,10 +11,10 @@
 
 
 3.How will you go forward from here? Imagine you join EduLens next week and 50,000 students start sending notes to your API using real AI calls. What 2–3 problems would show up first (slow responses, AI mistakes, cost, two updates at the same time), and how would you improve the system next?
-## Answer:If 50,000 students started using this API next week with real AI calls, three main problems would show up first:
+## Answer:If 50,000 students started hitting POST /students/:id/updates next week with live Gemini calls, three issues would surface immediately:
 
-High AI cost and rate limits (429/503 errors): Sending every single note straight to Gemini would get expensive and hit rate limits quickly. To solve this, I would use a queue (like Redis + BullMQ) to process updates in the background, add rate limiting, cache similar results, and use fast rule-based parsing first for simple notes.
+## 1.Slow responses, 429/503 spikes, and cost: Synchronous Gemini calls block the HTTP request and quickly exhaust quota. I would put per-user/IP rate limits at the edge, deduplicate identical notes with an idempotency key, route simple or short notes to the rule-based parser first, and move Gemini extraction into a Redis/BullMQ worker returning 202 Accepted (with GET /students/:id/profile reading the last committed snapshot).
 
-Two updates at the same time (race conditions): If a student sends two notes at the exact same moment, one update could overwrite the other and lose skills or goals. I would fix this using PostgreSQL transactions with row locking (SELECT ... FOR UPDATE) or optimistic locking with a version number.
+## 2.Concurrent updates (race conditions): Two rapid notes for the same student can clobber students rows. I would wrap profile mutations in a PostgreSQL transaction using SELECT ... FOR UPDATE (or a version column for optimistic locking) and append an immutable entry to profile_change_logs inside the same transaction.
 
-AI mistakes on real-world notes: With 50,000 different writing styles, the AI might put a goal into skills or return messy data. I would add stricter Zod validation, keep full history in profile_change_logs so bad changes can be undone, and log low-quality extractions for review.
+## 3.Profile accuracy and malformed AI output: LLMs can return bad JSON or invent unrequested skills, interests, or goals on brief notes. I would enforce strict Zod schemas, reject or strip low-confidence/ungrounded diffs against the existing profile, fall back to the deterministic parser on timeouts/retries, and use profile_change_logs snapshots to audit or roll back bad merges.
