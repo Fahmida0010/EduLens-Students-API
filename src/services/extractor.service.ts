@@ -33,6 +33,7 @@ const SKILL_MAP: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\breact(?:\.js)?\b/i, label: "React" },
   { pattern: /\bpostgresql|\bpostgres\b/i, label: "PostgreSQL" },
   { pattern: /\bmongodb\b/i, label: "MongoDB" },
+  { pattern: /\bmy\s*sql\b/i, label: "MySQL" },
   { pattern: /\bprisma\b/i, label: "Prisma" },
   { pattern: /\bpython\b/i, label: "Python" },
   { pattern: /\bsql\b/i, label: "SQL" },
